@@ -14,7 +14,8 @@ RC5::RC5(size_t w, size_t r)
     if (r > maxRounds) {
         throw Error::ROUNDCOUNT;
     }
-    mask = std::numeric_limits<type64>::max() >> (std::numeric_limits<type64>::digits - w);
+    mask = 0xFFFFFFFFFFFFFFFF >> (64 - w);
+    S = std::vector<type64>(2 * (r + 1), 0);
 }
 
 void RC5::setKey(const type& key)

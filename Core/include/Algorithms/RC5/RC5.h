@@ -5,9 +5,9 @@
 class RC5 : public ISymmetricCipher {
 private:
     std::vector<type64> S;
-    size_t w;
+    size_t w;   // длина слова в битах
     size_t r;
-    size_t u;
+    size_t u;   // длина слова в байтах
     type64 mask;
 
     void validateBlock(const type& block) const;

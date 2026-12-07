@@ -16,19 +16,18 @@ void RC5::expandKey(const type& key)
     type64 P;
     type64 Q;
     if (w == 16) {
-        P = 0xB7E1u;
-        Q = 0x9E37u;
+        P = 0xB7E1;
+        Q = 0x9E37;
     }
     else if (w == 32) {
-        P = 0xB7E15163u;
-        Q = 0x9E3779B9u;
+        P = 0xB7E15163;
+        Q = 0x9E3779B9;
     }
     else {
-        P = 0xB7E151628AED2A6Bull;
-        Q = 0x9E3779B97F4A7C15ull;
+        P = 0xB7E151628AED2A6B;
+        Q = 0x9E3779B97F4A7C15;
     }
 
-    S.resize(t);
     S[0] = P;
     for (size_t i = 1; i < t; i++) {
         S[i] = (S[i - 1] + Q) & mask;
