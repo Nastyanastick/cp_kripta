@@ -2,8 +2,11 @@
 #include <openssl/rand.h>
 #include <openssl/evp.h>
 #include "../include/Errors.h"
-#include "../../Contracts/RegistrationContract.h"
+#include "../../Contracts/AuthenticationContract.h"
 #include <drogon/orm/DbClient.h>
+#include <openssl/sha.h>
+#include <openssl/crypto.h>
+#include <drogon/utils/Utilities.h>
 
 std::vector<char> UserAuthentication::generateSalt() {
     std::vector<char> salt(16);
@@ -15,6 +18,20 @@ std::vector<char> UserAuthentication::hashPassword(const std::string& password, 
     std::vector<char> hash(32);
     if (PKCS5_PBKDF2_HMAC(password.data(), password.size(), reinterpret_cast<const unsigned char*>(salt.data()), salt.size(), 600000, EVP_sha256(), 32, reinterpret_cast<unsigned char*>(hash.data())) != 1) {
         throw ServerError::ERROR_PASSWORD_HASHING;
+    }
+    return hash;
+}
+
+std::vector<char> UserAuthentication::generateToken() {
+    std::vector<char> token(32);
+    if (RAND_bytes(reinterpret_cast<unsigned char*>(token.data()), 32) != 1) throw ServerError::ERROR_TOKEN_GENERATION;
+    return token;
+}
+
+std::vector<char> UserAuthentication::hashToken(const std::vector<char>& token) {
+    std::vector<char> hash(32);
+    if (SHA256(reinterpret_cast<const unsigned char*>(token.data()), token.size(), reinterpret_cast<unsigned char*>(hash.data())) == nullptr) {
+        throw ServerError::ERROR_TOKEN_HASHING;
     }
     return hash;
 }
@@ -42,7 +59,7 @@ void UserAuthentication::registerUser(const drogon::HttpRequestPtr& request, std
     try {
         std::vector<char> salt = generateSalt();
         std::vector<char> hash = hashPassword(data.password, salt);
-        auto client = drogon::app().getDbClient();
+        auto client = drogon::app().getDbClient();  // получаем объект подключения к базе данных, соединения нашего сервера и бд
         client->execSqlAsync(
             "insert into users (login, password_hash, salt) values ($1, $2, $3) on conflict (login) do nothing",
             [sendResponse](const drogon::orm::Result& result) {
@@ -59,5 +76,84 @@ void UserAuthentication::registerUser(const drogon::HttpRequestPtr& request, std
         );
     } catch (ServerError error) {
         sendResponse(drogon::k500InternalServerError, {"Registration failed"});
+    } catch (...) {
+        sendResponse(drogon::k500InternalServerError, {"Internal server error"});
+    }
+    
+}
+
+void UserAuthentication::loginUser(const drogon::HttpRequestPtr& request, std::function<void(const drogon::HttpResponsePtr&)>&& callback) {
+    auto sendResponse = [callback](drogon::HttpStatusCode status, const LoginResponse& result) {
+        Json::Value json;
+        json["userId"] = result.userId;
+        json["token"] = result.token;
+        json["message"] = result.message;
+        auto response = drogon::HttpResponse::newHttpJsonResponse(json);
+        response->setStatusCode(status);
+        callback(response);
+    };
+    auto json = request->getJsonObject();
+    if (!json || !json->isObject() || !(*json)["login"].isString() || !(*json)["password"].isString()) {
+        sendResponse(drogon::k400BadRequest, {0, "", "Invalid request"});
+        return;
+    }
+    LoginRequest data;
+    data.login = (*json)["login"].asString();
+    data.password = (*json)["password"].asString();
+    if (data.login.empty() || data.password.empty() || data.login.find('\0') != std::string::npos) {
+        sendResponse(drogon::k400BadRequest, {0, "", "Invalid login or password"});
+        return;
+    }
+    try {
+        auto client = drogon::app().getDbClient();
+        client->execSqlAsync(
+            "select user_id, password_hash, salt from users where login = $1",
+            [sendResponse, data, client](const drogon::orm::Result& result) {
+                if (result.empty()) {
+                    sendResponse(drogon::k401Unauthorized, {0, "", "Invalid login or password"});
+                    return;
+                }
+                try {
+                    int userId = result[0]["user_id"].as<int>();
+                    std::vector<char> password_hash = result[0]["password_hash"].as<std::vector<char>>();
+                    std::vector<char> salt = result[0]["salt"].as<std::vector<char>>();
+                    std::vector<char> password_check = hashPassword(data.password, salt);
+                    if (password_check.size() != password_hash.size() || CRYPTO_memcmp(password_check.data(), password_hash.data(), password_hash.size()) != 0) {
+                        sendResponse(drogon::k401Unauthorized, {0, "", "Invalid login or password"});
+                        return;
+                    }
+
+                    std::vector<char> token = generateToken();
+                    std::vector<char> token_hash = hashToken(token);
+                    std::string token_str = drogon::utils::binaryStringToHex(reinterpret_cast<unsigned char*>(token.data()), token.size(), true);
+                    client->execSqlAsync(
+                        "update users set token_hash = $1, token_expires_at = now() + interval '8 hours' where user_id = $2",
+                        [sendResponse, userId, token_str](const drogon::orm::Result& result) {
+                            if (result.affectedRows() == 0) {
+                                sendResponse(drogon::k500InternalServerError, {0, "", "Database error"});
+                            } else {
+                                sendResponse(drogon::k200OK, {userId, token_str, "Authorization successful"});
+                            }
+                        },
+                        [sendResponse](const drogon::orm::DrogonDbException&) {
+                            sendResponse(drogon::k500InternalServerError, {0, "", "Database error"});
+                        },
+                        token_hash, userId
+                    );
+                } catch (ServerError error) {
+                    sendResponse(drogon::k500InternalServerError, {0, "", "Authorization failed"});
+                } catch (...) {
+                    sendResponse(drogon::k500InternalServerError, {0, "", "Internal server error"});
+                }
+            },
+            [sendResponse](const drogon::orm::DrogonDbException&) {
+                sendResponse(drogon::k500InternalServerError, {0, "", "Database error"});
+            },
+            data.login
+        );
+    } catch (ServerError error) {
+        sendResponse(drogon::k500InternalServerError, {0, "", "Authorization failed"});
+    } catch (...) {
+        sendResponse(drogon::k500InternalServerError, {0, "", "Internal server error"});
     }
 }
