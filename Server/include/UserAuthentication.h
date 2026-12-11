@@ -15,4 +15,5 @@ private:
 public:
     static void registerUser(const drogon::HttpRequestPtr& request, std::function<void(const drogon::HttpResponsePtr&)>&& callback);    // запрос от клиента и функция, через которую отправим овтет клиенту
     static void loginUser(const drogon::HttpRequestPtr& request, std::function<void(const drogon::HttpResponsePtr&)>&& callback);
+    static void validateToken(const std::string& token, const std::function<void(drogon::HttpStatusCode, int)>& callback);
 };

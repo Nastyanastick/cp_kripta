@@ -52,7 +52,7 @@ void UserAuthentication::registerUser(const drogon::HttpRequestPtr& request, std
     RegisterRequest data;
     data.login = (*json)["login"].asString();
     data.password = (*json)["password"].asString();
-    if (data.login.empty() || data.password.empty() || data.login.find('\0') != std::string::npos) {
+    if (data.login.empty() || data.password.empty() || data.login.find('\0') != std::string::npos || data.password.find('\0') != std::string::npos) {
         sendResponse(drogon::k400BadRequest, {"Invalid login or password"});
         return;
     }
@@ -74,7 +74,7 @@ void UserAuthentication::registerUser(const drogon::HttpRequestPtr& request, std
             },
             data.login, hash, salt
         );
-    } catch (ServerError error) {
+    } catch (ServerError) {
         sendResponse(drogon::k500InternalServerError, {"Registration failed"});
     } catch (...) {
         sendResponse(drogon::k500InternalServerError, {"Internal server error"});
@@ -100,7 +100,7 @@ void UserAuthentication::loginUser(const drogon::HttpRequestPtr& request, std::f
     LoginRequest data;
     data.login = (*json)["login"].asString();
     data.password = (*json)["password"].asString();
-    if (data.login.empty() || data.password.empty() || data.login.find('\0') != std::string::npos) {
+    if (data.login.empty() || data.password.empty() || data.login.find('\0') != std::string::npos || data.password.find('\0') != std::string::npos) {
         sendResponse(drogon::k400BadRequest, {0, "", "Invalid login or password"});
         return;
     }
@@ -129,10 +129,14 @@ void UserAuthentication::loginUser(const drogon::HttpRequestPtr& request, std::f
                     client->execSqlAsync(
                         "update users set token_hash = $1, token_expires_at = now() + interval '8 hours' where user_id = $2",
                         [sendResponse, userId, token_str](const drogon::orm::Result& result) {
-                            if (result.affectedRows() == 0) {
-                                sendResponse(drogon::k500InternalServerError, {0, "", "Database error"});
-                            } else {
-                                sendResponse(drogon::k200OK, {userId, token_str, "Authorization successful"});
+                            try {
+                                if (result.affectedRows() == 0) {
+                                    sendResponse(drogon::k500InternalServerError, {0, "", "Database error"});
+                                } else {
+                                    sendResponse(drogon::k200OK, {userId, token_str, "Authorization successful"});
+                                }
+                            } catch (...) {
+                                sendResponse(drogon::k500InternalServerError, {0, "", "Internal server error"});
                             }
                         },
                         [sendResponse](const drogon::orm::DrogonDbException&) {
@@ -140,7 +144,7 @@ void UserAuthentication::loginUser(const drogon::HttpRequestPtr& request, std::f
                         },
                         token_hash, userId
                     );
-                } catch (ServerError error) {
+                } catch (ServerError) {
                     sendResponse(drogon::k500InternalServerError, {0, "", "Authorization failed"});
                 } catch (...) {
                     sendResponse(drogon::k500InternalServerError, {0, "", "Internal server error"});
@@ -151,9 +155,44 @@ void UserAuthentication::loginUser(const drogon::HttpRequestPtr& request, std::f
             },
             data.login
         );
-    } catch (ServerError error) {
+    } catch (ServerError) {
         sendResponse(drogon::k500InternalServerError, {0, "", "Authorization failed"});
     } catch (...) {
         sendResponse(drogon::k500InternalServerError, {0, "", "Internal server error"});
+    }
+}
+
+void UserAuthentication::validateToken(const std::string& token_str, const std::function<void(drogon::HttpStatusCode, int)>& callback) {
+    if (token_str.size() != 64 || token_str.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) {
+        callback(drogon::k401Unauthorized, 0);
+        return;
+    }
+    try {
+        std::vector<char> token = drogon::utils::hexToBinaryVector(token_str.data(), token_str.size());
+        std::vector<char> token_hash = hashToken(token);
+        auto client = drogon::app().getDbClient();
+        client->execSqlAsync(
+            "select user_id from users where token_hash = $1 and token_expires_at > now()",
+            [callback](const drogon::orm::Result& result) {
+                if (result.empty()) {
+                    callback(drogon::k401Unauthorized, 0);
+                    return;
+                }
+                int userId;
+                try {
+                    userId = result[0]["user_id"].as<int>();
+                } catch (...) {
+                    callback(drogon::k500InternalServerError, 0);
+                    return;
+                }
+                callback(drogon::k200OK, userId);
+            },
+            [callback](const drogon::orm::DrogonDbException&) {
+                callback(drogon::k500InternalServerError, 0);
+            },
+            token_hash
+        );
+    } catch (...) {
+        callback(drogon::k500InternalServerError, 0);
     }
 }
