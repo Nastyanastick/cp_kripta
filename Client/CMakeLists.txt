@@ -1,6 +1,7 @@
 find_package(Drogon CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(SQLite3 REQUIRED)
+find_package(CURL REQUIRED)
 
 file(GLOB_RECURSE clientSources CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
@@ -17,4 +18,5 @@ target_link_libraries(Client PRIVATE
     Drogon::Drogon
     OpenSSL::Crypto
     SQLite3_lib
+    CURL::libcurl
 )

@@ -6,4 +6,6 @@ enum struct Error {
     KEYNOTSET,
     WORDSIZE,
     ROUNDCOUNT,
+    COUNTER_OVERFLOW,
+    ERROR_BLOCK_SIZE,
 };
