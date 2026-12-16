@@ -84,6 +84,8 @@ int main()
                 std::cin >> request.login;
                 std::cout << "Enter password: ";
                 std::cin >> request.password;
+                auto saveUser = storage.getUser(request.login);
+                if (saveUser.has_value()) request.token = saveUser->token;
                 std::promise<std::pair<drogon::HttpStatusCode, LoginResponse>> promise;
                 auto future = promise.get_future();
                 authentication.loginUser(request, [&promise](drogon::HttpStatusCode status, const LoginResponse& response) {
@@ -93,16 +95,17 @@ int main()
                 std::cout << response.message << "\n";
                 if (status != drogon::k200OK) continue;
                 // ключи, токен
-                auto savedUser = storage.getUser(request.login);
                 UserData user;
-                if (savedUser.has_value()) {
-                    user = savedUser.value();
+                if (saveUser.has_value()) {
+                    user = saveUser.value();
                     if (user.userId != response.userId) {
                         std::cout << "User ID mismatch\n";
                         continue;
                     }
-                    user.token = response.token;
-                    storage.updateToken(user.userId, user.token);
+                    if (user.token != response.token) {
+                        user.token = response.token;
+                        storage.updateToken(user.userId, user.token);
+                    }
                 }
                 else {
                     size_t rc5KeySize;
@@ -137,10 +140,7 @@ int main()
                         std::cout << "Invalid input\n";
                         continue;
                     }
-                    if (action == 0) {
-                        storage.deleteToken(user.userId);
-                        break;
-                    }
+                    if (action == 0) break;
                     else if (action == 1) {
                         GetFilesRequest request;
                         request.token = user.token;
@@ -150,6 +150,10 @@ int main()
                             promise.set_value({status, response});
                         });
                         auto [status, response] = future.get();
+                        if (status == drogon::k401Unauthorized) {
+                            std::cout << "Please log in again.\n";
+                            continue;
+                        }
                         if (status != drogon::k200OK) {
                             std::cout << "Failed to get files\n";
                             continue;
@@ -299,9 +303,12 @@ int main()
                         request.iv.assign(iv.begin(), iv.end());
                         std::cout << "Uploading file...\n";
                         fileService.uploadFile(request, tempPath.string(), [](drogon::HttpStatusCode status, const UploadFileResponse& response) {
+                            if (status == drogon::k401Unauthorized) {
+                                std::cout << "Please log in again.\n";
+                                return;
+                            }
                             std::cout << response.message << "\n";
                         });
-
                         std::filesystem::remove(tempPath);
                     }
                     else if (action == 3) {
@@ -329,6 +336,10 @@ int main()
                             promise.set_value({status, response});
                         });
                         auto [status, response] = future.get();
+                        if (status == drogon::k401Unauthorized) {
+                            std::cout << "Please log in again.\n";
+                            continue;
+                        }
                         if (status != drogon::k200OK) {
                             std::cout << "Failed to download file\n";
                             continue;
@@ -369,6 +380,11 @@ int main()
                                 chunkPromise.set_value({status, response});
                             });
                             auto [chunkStatus, chunkResponse] = chunkFuture.get();
+                            if (chunkStatus == drogon::k401Unauthorized) {
+                                std::cout << "Please log in again.\n";
+                                success = false;
+                                break;
+                            }
                             if (chunkStatus != drogon::k200OK || chunkResponse.fileId != response.fileId || chunkResponse.size != totalSize) {
                                 success = false;
                                 break;
@@ -437,7 +453,11 @@ int main()
                         std::promise<void> promise;
                         auto future = promise.get_future();
                         fileService.deleteFile(request, [&promise](drogon::HttpStatusCode status, const DeleteFileResponse& response) {
-                            std::cout << response.message << "\n";
+                            if (status == drogon::k401Unauthorized) {
+                                std::cout << "Please log in again.\n";
+                            } else {
+                                std::cout << response.message << "\n";
+                            }
                             promise.set_value();
                         });
                         future.get();

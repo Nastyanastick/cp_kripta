@@ -15,6 +15,7 @@ struct RegisterResponse {
 struct LoginRequest {
     std::string login;
     std::string password;
+    std::string token;
 };
 
 struct LoginResponse {

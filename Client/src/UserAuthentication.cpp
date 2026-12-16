@@ -35,6 +35,7 @@ void UserAuthentication::loginUser(const LoginRequest& data, const std::function
     Json::Value json;
     json["login"] = data.login;
     json["password"] = data.password;
+    json["token"] = data.token;
     auto request = drogon::HttpRequest::newHttpJsonRequest(json);
     request->setMethod(drogon::Post);
     request->setPath("/login");
